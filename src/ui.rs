@@ -297,6 +297,25 @@ fn icone_check(p: &egui::Painter, c: egui::Pos2, r: f32, cor: Color32) {
     p.add(egui::Shape::line(pts, Stroke::new(r * 0.22, cor)));
 }
 
+fn icone_olho(p: &egui::Painter, c: egui::Pos2, cor: Color32, riscado: bool) {
+    let st = Stroke::new(2.0, cor);
+    let mut cima = Vec::new();
+    let mut baixo = Vec::new();
+    for i in 0..=16 {
+        let t = i as f32 / 16.0;
+        let x = -11.0 + 22.0 * t;
+        let y = 7.0 * (std::f32::consts::PI * t).sin();
+        cima.push(c + Vec2::new(x, -y));
+        baixo.push(c + Vec2::new(x, y));
+    }
+    p.add(egui::Shape::line(cima, st));
+    p.add(egui::Shape::line(baixo, st));
+    p.circle_filled(c, 3.2, cor);
+    if riscado {
+        p.line_segment([c + Vec2::new(-10.0, -9.0), c + Vec2::new(10.0, 9.0)], Stroke::new(2.4, cor));
+    }
+}
+
 fn icone_lixeira(p: &egui::Painter, c: egui::Pos2, cor: Color32) {
     let st = Stroke::new(2.0, cor);
     let corpo = egui::Rect::from_min_max(c + Vec2::new(-6.0, -4.0), c + Vec2::new(6.0, 9.0));
@@ -514,6 +533,19 @@ impl App {
                 self.tela = Tela::Conferencia(primeira)
             }
             "layout" => self.tela = Tela::Layout(primeira),
+            "ocultas" => {
+                if let Some(l) = self.banco.loja_mut(&primeira) {
+                    for s in ["Churrasco", "Cortes Tradicionais", "Cortes Especiais"] {
+                        l.alternar_secao(s);
+                    }
+                    let texto = l.texto_exportacao();
+                    if std::env::var("LAYOUT_TEXTO").is_ok() {
+                        self.dialogo = Some(Dialogo::Exportar { texto });
+                    }
+                }
+                self.tela = Tela::Conferencia(primeira);
+                self.ordem = Ordem::Cadastro;
+            }
             "revisao" => self.tela = Tela::Revisao,
             "pdf" => self.abrir_navegador(None),
             "corte" => {
@@ -831,6 +863,26 @@ fn titulo_secao(ui: &mut egui::Ui, nome: &str, direita: &str) {
     });
 }
 
+/// Título da seção na conferência, com o botão de olho. Devolve `true` ao tocar no olho.
+fn cabecalho_secao(ui: &mut egui::Ui, nome: &str, contagem: &str, oculta: bool) -> bool {
+    ui.add_space(6.0);
+    let w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 44.0), Sense::hover());
+    let olho = egui::Rect::from_min_size(egui::pos2(rect.right() - 52.0, rect.top()), Vec2::new(52.0, 44.0));
+    let r = ui.interact(olho, ui.scope_id().with(("olho", nome)), Sense::click());
+    let p = ui.painter();
+    let cor_nome = if oculta { TEXTO_FRACO } else { AMARELO };
+    let pc = p.with_clip_rect(egui::Rect::from_min_max(rect.min, egui::pos2(olho.left() - 70.0, rect.bottom())));
+    pc.text(rect.left_center(), Align2::LEFT_CENTER, nome.to_uppercase(), FontId::proportional(15.0), cor_nome);
+    let direita = if oculta { "Oculta".to_string() } else { contagem.to_string() };
+    p.text(egui::pos2(olho.left() - 6.0, rect.center().y), Align2::RIGHT_CENTER, direita, FontId::proportional(15.0), TEXTO_FRACO);
+    let fundo = if r.is_pointer_button_down_on() { BORDA } else if oculta { PAINEL } else { CAMPO };
+    let botao = olho.shrink2(Vec2::new(4.0, 4.0));
+    p.rect_filled(botao, CornerRadius::same(10), fundo);
+    icone_olho(p, botao.center(), if oculta { TEXTO_FRACO } else { TEXTO }, oculta);
+    r.clicked()
+}
+
 fn barra_progresso(ui: &mut egui::Ui, feitos: usize, total: usize) {
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 8.0), Sense::hover());
@@ -878,8 +930,7 @@ impl App {
                 });
             }
             for l in &self.banco.lojas {
-                let total = l.cortes.len();
-                let feitos = l.marcados();
+                let (feitos, total) = l.contagem();
                 let w = ui.available_width();
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 78.0), Sense::click());
                 let f = if resp.is_pointer_button_down_on() { CAMPO_ATIVO } else { PAINEL };
@@ -961,6 +1012,8 @@ impl App {
 
         let mut marcar = None;
         let mut ir_layout = false;
+        let mut alternar: Option<String> = None;
+        let mut mostrar_todas = false;
         {
             let App { banco, teclado, busca, ordem, .. } = self;
             let loja = banco.loja(numero).unwrap();
@@ -970,8 +1023,7 @@ impl App {
                 .frame(egui::Frame::new().fill(FUNDO).inner_margin(Margin { left: 20, right: 20, top: 0, bottom: 6 }))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-                    let total = loja.cortes.len();
-                    let feitos = loja.marcados();
+                    let (feitos, total) = loja.contagem();
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(format!("{feitos} de {total} abastecidos")).size(16.0).color(TEXTO_FRACO));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1005,10 +1057,35 @@ impl App {
                 if lista.is_empty() {
                     texto_fraco(ui, "Nenhum corte encontrado.");
                 }
+                let n_ocultas = loja.secoes().iter().filter(|s| loja.secao_oculta(s)).count();
+                if n_ocultas > 0 {
+                    ui.horizontal(|ui| {
+                        let txt = if n_ocultas == 1 {
+                            "1 seção oculta (fora do texto)".to_string()
+                        } else {
+                            format!("{n_ocultas} seções ocultas (fora do texto)")
+                        };
+                        ui.label(RichText::new(txt).size(15.0).color(TEXTO_FRACO));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let b = egui::Button::new(RichText::new("Mostrar todas").size(15.0).color(DESTAQUE))
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(Stroke::NONE);
+                            if ui.add(b).clicked() {
+                                mostrar_todas = true;
+                            }
+                        });
+                    });
+                }
                 for (secao, cortes) in lista {
                     let todos: Vec<_> = loja.cortes.iter().filter(|c| c.secao == secao).collect();
                     let ok = todos.iter().filter(|c| c.ok).count();
-                    titulo_secao(ui, &secao, &format!("{ok}/{}", todos.len()));
+                    let oculta = loja.secao_oculta(&secao);
+                    if cabecalho_secao(ui, &secao, &format!("{ok}/{}", todos.len()), oculta) {
+                        alternar = Some(secao.clone());
+                    }
+                    if oculta {
+                        continue;
+                    }
                     for c in cortes {
                         if linha_corte(ui, &c.nome, c.ok) {
                             marcar = Some(c.id);
@@ -1023,6 +1100,17 @@ impl App {
         if let Some(id) = marcar {
             if let Some(l) = self.banco.loja_mut(numero) {
                 l.marcar(id);
+            }
+            self.salvar();
+        }
+        if alternar.is_some() || mostrar_todas {
+            if let Some(l) = self.banco.loja_mut(numero) {
+                if let Some(s) = &alternar {
+                    l.alternar_secao(s);
+                }
+                if mostrar_todas {
+                    l.mostrar_todas();
+                }
             }
             self.salvar();
         }

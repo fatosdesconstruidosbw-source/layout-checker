@@ -23,6 +23,9 @@ pub struct Loja {
     pub numero: String,
     /// Cortes na ordem do cadastro (ordem do layout).
     pub cortes: Vec<Corte>,
+    /// Seções ocultas: não aparecem na conferência nem no texto exportado.
+    #[serde(default)]
+    pub ocultas: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -145,7 +148,7 @@ impl Banco {
         if self.loja(&n).is_some() {
             return Err(format!("A loja {n} já existe."));
         }
-        self.lojas.push(Loja { numero: n.clone(), cortes: Vec::new() });
+        self.lojas.push(Loja { numero: n.clone(), cortes: Vec::new(), ocultas: Vec::new() });
         self.ordenar_lojas();
         Ok(n)
     }
@@ -192,6 +195,7 @@ impl Banco {
                 }
             }
         }
+        l.limpar_ocultas();
         Ok(())
     }
 }
@@ -253,6 +257,43 @@ impl Loja {
 
     pub fn remover_corte(&mut self, id: u64) {
         self.cortes.retain(|c| c.id != id);
+        self.limpar_ocultas();
+    }
+
+    // ----------------------------------------------------------- Seções ocultas
+
+    pub fn secao_oculta(&self, secao: &str) -> bool {
+        let k = chave(secao);
+        self.ocultas.iter().any(|s| chave(s) == k)
+    }
+
+    /// Oculta ou mostra a seção.
+    pub fn alternar_secao(&mut self, secao: &str) {
+        let k = chave(secao);
+        if self.secao_oculta(secao) {
+            self.ocultas.retain(|s| chave(s) != k);
+        } else {
+            self.ocultas.push(secao.to_string());
+        }
+    }
+
+    pub fn mostrar_todas(&mut self) {
+        self.ocultas.clear();
+    }
+
+    /// Esquece seções ocultas que não existem mais.
+    fn limpar_ocultas(&mut self) {
+        let existentes: Vec<String> = self.secoes().iter().map(|s| chave(s)).collect();
+        self.ocultas.retain(|s| existentes.contains(&chave(s)));
+    }
+
+    fn visiveis(&self) -> impl Iterator<Item = &Corte> {
+        self.cortes.iter().filter(|c| !self.secao_oculta(&c.secao))
+    }
+
+    /// (abastecidos, total) considerando só as seções visíveis.
+    pub fn contagem(&self) -> (usize, usize) {
+        (self.visiveis().filter(|c| c.ok).count(), self.visiveis().count())
     }
 
     /// Renomeia uma seção em todos os cortes dela.
@@ -272,6 +313,15 @@ impl Loja {
         for c in self.cortes.iter_mut().filter(|c| chave(&c.secao) == k) {
             c.secao = nova.clone();
         }
+        for s in self.ocultas.iter_mut().filter(|s| chave(s) == k) {
+            *s = nova.clone();
+        }
+        let mut vistos = Vec::new();
+        self.ocultas.retain(|s| {
+            let novo = !vistos.contains(&chave(s));
+            vistos.push(chave(s));
+            novo
+        });
         // Reagrupa mantendo a ordem de primeira aparição das seções.
         let secoes = self.secoes();
         let mut novos = Vec::with_capacity(self.cortes.len());
@@ -351,7 +401,7 @@ impl Loja {
             "Loja {}:\n\nConferência do layout da geladeira de autosserviço do açougue:\n\nCortes ausentes:\n",
             self.numero
         );
-        let ausentes: Vec<&Corte> = self.cortes.iter().filter(|c| !c.ok).collect();
+        let ausentes: Vec<&Corte> = self.visiveis().filter(|c| !c.ok).collect();
         if ausentes.is_empty() {
             t.push_str("- Nenhum");
         } else {
@@ -497,6 +547,33 @@ mod testes {
         assert_eq!(b2.lojas, b.lojas);
         assert!(b2.proximo_id > b2.lojas[0].cortes[0].id);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn secoes_ocultas() {
+        let mut b = banco_com_loja();
+        b.adicionar_corte("01", "Picanha", "Churrasco").unwrap();
+        b.adicionar_corte("01", "Frango", "Aves").unwrap();
+        b.adicionar_corte("01", "Linguiça", "Embutidos").unwrap();
+        let l = b.loja_mut("01").unwrap();
+        l.alternar_secao("aves");
+        l.alternar_secao("Embutidos");
+        assert!(l.secao_oculta("Aves"));
+        assert_eq!(l.contagem(), (0, 1));
+        assert!(l.texto_exportacao().ends_with("Cortes ausentes:\n- Picanha"));
+        l.alternar_secao("Embutidos");
+        assert!(!l.secao_oculta("Embutidos"));
+        assert!(l.texto_exportacao().ends_with("- Picanha\n- Linguiça"));
+        l.renomear_secao("Aves", "Frangos").unwrap();
+        assert!(l.secao_oculta("Frangos"));
+        let id = l.cortes.iter().find(|c| c.nome == "Frango").unwrap().id;
+        l.remover_corte(id);
+        assert!(l.ocultas.is_empty());
+        l.alternar_secao("Churrasco");
+        l.alternar_secao("Embutidos");
+        assert!(l.texto_exportacao().ends_with("- Nenhum"));
+        l.mostrar_todas();
+        assert_eq!(l.contagem(), (0, 2));
     }
 
     #[test]
