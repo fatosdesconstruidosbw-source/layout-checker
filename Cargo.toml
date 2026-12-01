@@ -1,0 +1,69 @@
+[package]
+name = "layout-checker"
+version = "1.0.0"
+edition = "2021"
+description = "Conferência do abastecimento da geladeira de autosserviço do açougue conforme o layout de cada loja."
+license = "MIT"
+publish = false
+
+[lib]
+name = "layout_checker"
+# cdylib = biblioteca nativa carregada pelo Android; rlib = usada pelo exemplo de PC e pelos testes.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+lopdf = { version = "0.42", default-features = false }
+
+# No Android: renderização OpenGL ES (glow) + NativeActivity.
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "android-native-activity"] }
+android_logger = "0.15"
+winit = { version = "0.30", default-features = false, features = ["android-native-activity", "rwh_06"] }
+jni = "0.21"
+ndk-context = "0.1"
+
+# No PC (Linux/Windows/macOS): mesma interface, para testar sem celular.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+# "unwind" (e não "abort") para o app não fechar se um PDF estranho der erro na leitura.
+panic = "unwind"
+
+# ---------------------------------------------------------------------------
+# Configuração do APK (usada pelo cargo-apk no GitHub Actions)
+# ---------------------------------------------------------------------------
+[package.metadata.android]
+package = "com.bwsmartapps.layoutchecker"
+apk_name = "layout-checker"
+build_targets = ["aarch64-linux-android", "armv7-linux-androideabi"]
+resources = "res"
+strip = "strip"
+
+[package.metadata.android.sdk]
+min_sdk_version = 24
+target_sdk_version = 34
+
+# Ler os PDFs do layout (pasta Download, Documentos, WhatsApp...).
+[[package.metadata.android.uses_permission]]
+name = "android.permission.READ_EXTERNAL_STORAGE"
+max_sdk_version = 32
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.MANAGE_EXTERNAL_STORAGE"
+
+[package.metadata.android.application]
+label = "Layout Checker"
+icon = "@mipmap/ic_launcher"
+theme = "@android:style/Theme.DeviceDefault.NoActionBar"
+
+[package.metadata.android.application.activity]
+orientation = "portrait"
+config_changes = "orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode|density"
