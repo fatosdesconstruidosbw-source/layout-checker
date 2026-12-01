@@ -6,14 +6,29 @@ use std::path::PathBuf;
 
 #[cfg(target_os = "android")]
 mod android {
+    use std::cell::RefCell;
+
     use jni::objects::{JObject, JValue};
     use jni::{JNIEnv, JavaVM};
+    use winit::platform::android::activity::AndroidApp;
 
+    thread_local! {
+        // A interface roda sempre na mesma thread (android_main).
+        static APP: RefCell<Option<AndroidApp>> = const { RefCell::new(None) };
+    }
+
+    pub fn definir_app(app: AndroidApp) {
+        APP.with(|a| *a.borrow_mut() = Some(app));
+    }
+
+    /// Executa código Java com a Activity do app.
+    /// (Importante: precisa ser a Activity, não o contexto da aplicação — com o contexto
+    /// da aplicação o Android recusa abrir as telas de configurações e de compartilhar.)
     pub fn com_jni<R>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<R>) -> Option<R> {
-        let ctx = ndk_context::android_context();
-        let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
+        let (vm_ptr, act_ptr) = APP.with(|a| a.borrow().as_ref().map(|a| (a.vm_as_ptr(), a.activity_as_ptr())))?;
+        let vm = unsafe { JavaVM::from_raw(vm_ptr.cast()) }.ok()?;
         let mut env = vm.attach_current_thread().ok()?;
-        let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+        let activity = unsafe { JObject::from_raw(act_ptr.cast()) };
         let r = f(&mut env, &activity);
         if env.exception_check().unwrap_or(false) {
             let _ = env.exception_describe();
@@ -30,6 +45,53 @@ mod android {
 
     pub fn sdk() -> i32 {
         com_jni(|env, _| env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()).unwrap_or(0)
+    }
+
+    /// Espaço ocupado pela barra de status e pela barra de navegação, em pixels:
+    /// (topo, base, esquerda, direita).
+    pub fn margens_sistema() -> Option<[f32; 4]> {
+        let r = com_jni(|env, act| {
+            let janela = env.call_method(act, "getWindow", "()Landroid/view/Window;", &[])?.l()?;
+            let decor = env.call_method(&janela, "getDecorView", "()Landroid/view/View;", &[])?.l()?;
+            let insets = env.call_method(&decor, "getRootWindowInsets", "()Landroid/view/WindowInsets;", &[])?.l()?;
+            if insets.is_null() {
+                return Ok(None);
+            }
+            let mut v = [0f32; 4];
+            for (i, m) in ["getSystemWindowInsetTop", "getSystemWindowInsetBottom", "getSystemWindowInsetLeft", "getSystemWindowInsetRight"]
+                .iter()
+                .enumerate()
+            {
+                v[i] = env.call_method(&insets, *m, "()I", &[])?.i()? as f32;
+            }
+            Ok(Some(v))
+        })
+        .flatten();
+        if r.is_some() {
+            return r;
+        }
+        // Plano B: altura padrão das barras do sistema.
+        com_jni(|env, act| {
+            let res = env.call_method(act, "getResources", "()Landroid/content/res/Resources;", &[])?.l()?;
+            let mut alturas = [0f32; 2];
+            for (i, nome) in ["status_bar_height", "navigation_bar_height"].iter().enumerate() {
+                let n = env.new_string(*nome)?;
+                let t = env.new_string("dimen")?;
+                let p = env.new_string("android")?;
+                let id = env
+                    .call_method(
+                        &res,
+                        "getIdentifier",
+                        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
+                        &[JValue::Object(n.as_ref()), JValue::Object(t.as_ref()), JValue::Object(p.as_ref())],
+                    )?
+                    .i()?;
+                if id > 0 {
+                    alturas[i] = env.call_method(&res, "getDimensionPixelSize", "(I)I", &[JValue::Int(id)])?.i()? as f32;
+                }
+            }
+            Ok([alturas[0], alturas[1], 0.0, 0.0])
+        })
     }
 
     pub fn copiar(texto: &str) -> bool {
@@ -133,6 +195,28 @@ mod android {
                 Ok(())
             });
         }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub use android::definir_app;
+
+/// Margens das barras do sistema em pontos da interface: (topo, base, esquerda, direita).
+pub fn margens_sistema(pixels_por_ponto: f32) -> Option<[f32; 4]> {
+    #[cfg(target_os = "android")]
+    {
+        android::margens_sistema().map(|m| m.map(|v| v / pixels_por_ponto.max(0.1)))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        // Para simular as barras do celular no PC: LAYOUT_MARGENS=topo,base
+        let _ = pixels_por_ponto;
+        let v: Vec<f32> = std::env::var("LAYOUT_MARGENS")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|x| x.trim().parse().ok())
+            .collect();
+        Some([v.first().copied().unwrap_or(0.0), v.get(1).copied().unwrap_or(0.0), 0.0, 0.0])
     }
 }
 

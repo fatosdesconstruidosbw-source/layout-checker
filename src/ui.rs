@@ -23,13 +23,15 @@ const CAMPO_ATIVO: Color32 = Color32::from_rgb(0x2c, 0x31, 0x3c);
 const BORDA: Color32 = Color32::from_rgb(0x36, 0x3b, 0x47);
 const TECLA: Color32 = Color32::from_rgb(0x2a, 0x2e, 0x37);
 const TECLA_ESP: Color32 = Color32::from_rgb(0x3a, 0x3f, 0x4b);
-const DESTAQUE: Color32 = Color32::from_rgb(0x3d, 0x8b, 0xfd);
+/// Cor principal (laranja das lojas).
+const DESTAQUE: Color32 = Color32::from_rgb(0xf5, 0x7c, 0x00);
 const TEXTO: Color32 = Color32::from_rgb(0xf2, 0xf3, 0xf5);
 const TEXTO_FRACO: Color32 = Color32::from_rgb(0x9a, 0xa0, 0xab);
 const VERDE: Color32 = Color32::from_rgb(0x1f, 0x9d, 0x55);
 const VERDE_CLARO: Color32 = Color32::from_rgb(0x34, 0xc7, 0x59);
 const VERMELHO: Color32 = Color32::from_rgb(0xff, 0x5a, 0x52);
-const AMARELO: Color32 = Color32::from_rgb(0xff, 0xc1, 0x07);
+/// Títulos das seções.
+const AMARELO: Color32 = Color32::from_rgb(0xff, 0xab, 0x40);
 
 // ---------------------------------------------------------------------------
 // Teclado da tela
@@ -173,7 +175,7 @@ fn painel_teclado(ui: &mut egui::Ui, t: &mut Teclado) {
     egui::Panel::bottom("teclado")
         .resizable(false)
         .show_separator_line(false)
-        .frame(egui::Frame::new().fill(PAINEL).inner_margin(Margin { left: 6, right: 6, top: 8, bottom: 12 }))
+        .frame(egui::Frame::new().fill(PAINEL).inner_margin(Margin { left: 10, right: 10, top: 10, bottom: 10 }))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::new(5.0, 6.0);
             let largura = ui.available_width();
@@ -417,6 +419,9 @@ pub struct App {
     revisao: Option<Revisao>,
     navegador: Option<NavegadorPdf>,
     aviso: Option<(String, f64)>,
+    /// Margens das barras do sistema (topo, base, esquerda, direita), em pontos.
+    margens: Option<[f32; 4]>,
+    margens_quando: f64,
 }
 
 impl App {
@@ -432,6 +437,36 @@ impl App {
             revisao: None,
             navegador: None,
             aviso: None,
+            margens: None,
+            margens_quando: -10.0,
+        }
+    }
+
+    /// Reserva o espaço da barra de status, da barra de navegação e dos recortes da tela.
+    fn area_segura(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let agora = ctx.input(|i| i.time);
+        if self.margens.is_none() || agora - self.margens_quando > 2.0 {
+            self.margens_quando = agora;
+            if let Some(m) = plataforma::margens_sistema(ctx.pixels_per_point()) {
+                self.margens = Some(m);
+            }
+        }
+        // Sem informação do sistema no Android: usa um valor seguro.
+        let padrao = if cfg!(target_os = "android") { [28.0, 20.0, 0.0, 0.0] } else { [0.0; 4] };
+        let [topo, base, esq, dir] = self.margens.unwrap_or(padrao);
+        let vazio = egui::Frame::new().fill(FUNDO);
+        if topo > 0.0 {
+            egui::Panel::top("seguro_topo").exact_size(topo).resizable(false).show_separator_line(false).frame(vazio).show(ui, |_| {});
+        }
+        if base > 0.0 {
+            egui::Panel::bottom("seguro_base").exact_size(base).resizable(false).show_separator_line(false).frame(vazio).show(ui, |_| {});
+        }
+        if esq > 0.0 {
+            egui::Panel::left("seguro_esq").exact_size(esq).resizable(false).show_separator_line(false).frame(vazio).show(ui, |_| {});
+        }
+        if dir > 0.0 {
+            egui::Panel::right("seguro_dir").exact_size(dir).resizable(false).show_separator_line(false).frame(vazio).show(ui, |_| {});
         }
     }
 
@@ -591,6 +626,7 @@ impl eframe::App for App {
             }
         }
 
+        self.area_segura(ui);
         teclado_fisico(&ctx, &mut self.teclado);
         self.teclado.visto = false;
         if self.teclado.ativo.is_some() {
@@ -656,7 +692,7 @@ fn cabecalho(ui: &mut egui::Ui, voltar: Option<&str>, titulo: &str, direita: Opt
     egui::Panel::top("cabecalho")
         .resizable(false)
         .show_separator_line(false)
-        .frame(egui::Frame::new().fill(FUNDO).inner_margin(Margin { left: 12, right: 12, top: 14, bottom: 8 }))
+        .frame(egui::Frame::new().fill(FUNDO).inner_margin(Margin { left: 20, right: 20, top: 12, bottom: 10 }))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 if let Some(v) = voltar {
@@ -690,7 +726,7 @@ fn cabecalho(ui: &mut egui::Ui, voltar: Option<&str>, titulo: &str, direita: Opt
 
 fn area_central(ui: &mut egui::Ui, id: &str, conteudo: impl FnOnce(&mut egui::Ui)) {
     egui::CentralPanel::no_frame()
-        .frame(egui::Frame::new().fill(FUNDO).inner_margin(Margin::symmetric(12, 4)))
+        .frame(egui::Frame::new().fill(FUNDO).inner_margin(Margin::symmetric(20, 4)))
         .show(ui, |ui| {
             egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
@@ -815,7 +851,7 @@ impl App {
         egui::Panel::bottom("acoes_lojas")
             .resizable(false)
             .show_separator_line(false)
-            .frame(egui::Frame::new().fill(FUNDO).inner_margin(Margin { left: 12, right: 12, top: 8, bottom: 14 }))
+            .frame(egui::Frame::new().fill(FUNDO).inner_margin(Margin { left: 20, right: 20, top: 8, bottom: 14 }))
             .show(ui, |ui| {
                 let (nova, importar) = dois_botoes(ui, ("+ Nova loja", 0), ("Importar PDF", 1));
                 if nova {
@@ -909,7 +945,7 @@ impl App {
             egui::Panel::bottom("acoes_conferencia")
                 .resizable(false)
                 .show_separator_line(false)
-                .frame(egui::Frame::new().fill(FUNDO).inner_margin(Margin { left: 12, right: 12, top: 8, bottom: 14 }))
+                .frame(egui::Frame::new().fill(FUNDO).inner_margin(Margin { left: 20, right: 20, top: 8, bottom: 14 }))
                 .show(ui, |ui| {
                     let (resetar, gerar) = dois_botoes(ui, ("Resetar", 2), ("Gerar texto", 1));
                     if resetar {
@@ -931,7 +967,7 @@ impl App {
             egui::Panel::top("filtros")
                 .resizable(false)
                 .show_separator_line(false)
-                .frame(egui::Frame::new().fill(FUNDO).inner_margin(Margin { left: 12, right: 12, top: 0, bottom: 6 }))
+                .frame(egui::Frame::new().fill(FUNDO).inner_margin(Margin { left: 20, right: 20, top: 0, bottom: 6 }))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
                     let total = loja.cortes.len();
@@ -1020,7 +1056,7 @@ impl App {
             egui::Panel::top("filtros_layout")
                 .resizable(false)
                 .show_separator_line(false)
-                .frame(egui::Frame::new().fill(FUNDO).inner_margin(Margin { left: 12, right: 12, top: 0, bottom: 6 }))
+                .frame(egui::Frame::new().fill(FUNDO).inner_margin(Margin { left: 20, right: 20, top: 0, bottom: 6 }))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
                     if teclado.ativo.is_none() {
@@ -1140,7 +1176,7 @@ impl App {
         egui::Panel::top("abas_pdf")
             .resizable(false)
             .show_separator_line(false)
-            .frame(egui::Frame::new().fill(FUNDO).inner_margin(Margin { left: 12, right: 12, top: 0, bottom: 6 }))
+            .frame(egui::Frame::new().fill(FUNDO).inner_margin(Margin { left: 20, right: 20, top: 0, bottom: 6 }))
             .show(ui, |ui| {
                 let w = (ui.available_width() - 8.0) / 2.0;
                 ui.horizontal(|ui| {
@@ -1261,7 +1297,7 @@ impl App {
                 egui::Panel::bottom("acoes_revisao")
                     .resizable(false)
                     .show_separator_line(false)
-                    .frame(egui::Frame::new().fill(FUNDO).inner_margin(Margin { left: 12, right: 12, top: 8, bottom: 14 }))
+                    .frame(egui::Frame::new().fill(FUNDO).inner_margin(Margin { left: 20, right: 20, top: 8, bottom: 14 }))
                     .show(ui, |ui| {
                         if botao(ui, "Salvar layout", ui.available_width(), 1) {
                             salvar = true;

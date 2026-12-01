@@ -28,6 +28,7 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
         .internal_data_path()
         .unwrap_or_else(|| std::path::PathBuf::from("/data/data/com.bwsmartapps.layoutchecker/files"));
     let arquivo = pasta.join("dados.json");
+    plataforma::definir_app(app.clone());
 
     let options = eframe::NativeOptions {
         android_app: Some(app),
