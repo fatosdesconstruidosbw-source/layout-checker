@@ -914,6 +914,7 @@ impl App {
                 }
             });
         let mut abrir = None;
+        let mut excluir = None;
         area_central(ui, "lojas", |ui| {
             ui.add_space(18.0);
             ui.label(RichText::new("Layout Checker").size(32.0).strong().color(TEXTO));
@@ -955,24 +956,28 @@ impl App {
                     FontId::proportional(16.0),
                     if total > 0 && feitos == total { VERDE_CLARO } else { TEXTO_FRACO },
                 );
-                p.text(rect.right_center() - Vec2::new(18.0, 0.0), Align2::RIGHT_CENTER, "›", FontId::proportional(30.0), TEXTO_FRACO);
                 if total > 0 {
                     let barra = egui::Rect::from_min_size(
-                        egui::pos2(rect.right() - 150.0, rect.center().y - 3.0),
-                        Vec2::new(100.0, 6.0),
+                        egui::pos2(rect.right() - 160.0, rect.center().y - 3.0),
+                        Vec2::new(90.0, 6.0),
                     );
                     p.rect_filled(barra, CornerRadius::same(3), CAMPO);
                     let mut b = barra;
-                    b.set_width(100.0 * feitos as f32 / total as f32);
+                    b.set_width(90.0 * feitos as f32 / total as f32);
                     p.rect_filled(b, CornerRadius::same(3), VERDE_CLARO);
                 }
-                if resp.clicked() {
+                if botao_lixeira(ui, rect.shrink2(Vec2::new(4.0, 0.0)), ui.scope_id().with(("excluir_loja", &l.numero))) {
+                    excluir = Some(l.numero.clone());
+                } else if resp.clicked() {
                     abrir = Some(l.numero.clone());
                 }
             }
         });
         if let Some(l) = abrir {
             self.ir(Tela::Conferencia(l));
+        }
+        if let Some(l) = excluir {
+            self.dialogo = Some(Dialogo::ExcluirLoja { loja: l });
         }
     }
 
